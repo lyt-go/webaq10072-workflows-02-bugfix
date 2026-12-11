@@ -1,3 +1,73 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>现场简报编辑台</title></head>
-<body><nav><a href="/">返回工作台</a></nav><main><h1>现场简报编辑台</h1><label>简报正文<textarea id="draft"></textarea></label><button id="save">保存简报</button><article id="published" aria-label="已发布简报"></article></main><script type="module" src="./desk.js"></script></body></html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>现场简报编辑台</title>
+  <style>
+    :root { color-scheme: light; font-family: "PingFang SC", "Microsoft YaHei", sans-serif; --border: #cfdbd5; --muted: #50665e; --brand: #175849; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f2f5f0; color: #192e27; }
+    nav { padding: 10px 20px; background: #173c32; }
+    nav a { color: #d5e4db; }
+    main { max-width: 980px; margin: 0 auto; padding: 20px; display: grid; gap: 18px; }
+    h1 { margin: 0; font-size: 30px; }
+    h2 { font-size: 19px; margin: 0 0 8px; }
+    section { background: #fff; border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+    label { display: block; font-weight: 600; margin-bottom: 6px; }
+    textarea { width: 100%; min-height: 150px; font: inherit; padding: 10px; border: 1px solid #9eafa4; border-radius: 8px; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; }
+    button { font: inherit; padding: 8px 14px; min-height: 40px; border: 1px solid var(--border); background: #fff; border-radius: 6px; cursor: pointer; }
+    button.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+    .muted { color: var(--muted); font-size: 13px; }
+    .error { color: #b42318; font-weight: 600; }
+    .ok { color: #166534; font-weight: 600; }
+    .published-card [data-published-body] { background: #f7faf5; border: 1px dashed var(--border); border-radius: 8px; padding: 10px; min-height: 2em; }
+    .attempt { border-top: 1px solid var(--border); padding: 10px 0; }
+    .attempt:first-of-type { border-top: 0; }
+    .attempt pre { white-space: pre-wrap; word-break: break-word; background: #f7faf5; border: 1px solid var(--border); border-radius: 6px; padding: 8px; margin: 6px 0; }
+    .attempt-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+    .badge { display: inline-block; border-radius: 999px; padding: 2px 9px; font-size: 12px; background: #e6ede7; }
+    .badge.published { background: #dce9cc; color: #163e32; }
+    .badge.conflict, .badge.interrupted { background: #fde2df; color: #8a1c12; }
+    .baseline { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: #fff8e6; border: 1px solid #e8d9a8; font-size: 13px; }
+    .baseline[hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <nav><a href="/">返回工作台</a> · <a href="/handover/materials">交接材料</a> · <a href="/handover/desk">接班办理</a></nav>
+  <main>
+    <header>
+      <h1>现场简报编辑台</h1>
+      <p class="muted">编辑席：<span id="editor-label">编辑席</span> · 保存后会同步到所有已打开的发布区。</p>
+    </header>
+
+    <section aria-label="编辑简报">
+      <label for="draft">简报正文</label>
+      <textarea id="draft" spellcheck="false"></textarea>
+      <p class="muted">可用的强调标记：&lt;p&gt; &lt;em&gt; &lt;strong&gt; &lt;br&gt;。其他标记按普通正文显示。</p>
+      <div class="row">
+        <button id="save" class="primary" type="button">保存简报</button>
+        <button id="reload-published" type="button">载入当前已发布正文</button>
+        <button id="rebase" type="button">以最新发布版为起稿依据</button>
+      </div>
+      <p id="draft-baseline" class="muted">起稿依据：已发布第 1 版</p>
+      <p id="save-status" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="published-card" aria-label="发布区">
+      <h2>已发布简报</h2>
+      <p id="published-meta" class="muted"></p>
+      <article id="published" aria-label="已发布简报"></article>
+    </section>
+
+    <section aria-label="保存记录">
+      <h2>保存记录</h2>
+      <p class="muted">每次点击保存都会留下一条记录；关闭页面后重新打开，可在这里核对结果并取回未发布的完整草稿。</p>
+      <div id="attempts"></div>
+      <p id="attempt-empty" class="muted">暂无保存记录</p>
+    </section>
+  </main>
+  <script type="module" src="./desk.js"></script>
+</body>
+</html>

@@ -1,5 +1,6 @@
 import { listRows } from '@/data/local-store'
 import { MODULE_BY_KEY } from '@/data/modules'
+import { peekBulletinState, matchUnpublishedBody, matchPublishedBody } from './bulletin'
 
 export const materialKinds = ['简报正文', '离线摘录', '发布清单'] as const
 export const receivingDesks = ['早班', '晚班', '发布值守'] as const
@@ -7,12 +8,14 @@ export type MaterialKind = typeof materialKinds[number]
 export type Desk = typeof receivingDesks[number]
 
 type Source = { module: string; row: number; title: string; state: string }
+/** 简报正文来自现场简报发布区的哪一版。 */
+type Publication = { version: number; publishedAt: string; body: string }
 type Material = { id: string; title: string; kind: MaterialKind; revisions: Revision[] }
-type Revision = { number: number; body: string; createdAt: string; state: '草稿' | '已核发' | '已撤回'; source?: Source }
+type Revision = { number: number; body: string; createdAt: string; state: '草稿' | '已核发' | '已撤回'; source?: Source; publication?: Publication }
 type Handover = { id: string; materialId: string; revision: number; desk: Desk; state: '待领取' | '已领取' | '已办结' | '已退回'; createdAt: string; receipt?: Receipt }
-type Receipt = { materialTitle: string; body: string; kind: MaterialKind; revision: number; source?: Source; receivedAt: string; resolution?: string }
+type Receipt = { materialTitle: string; body: string; kind: MaterialKind; revision: number; source?: Source; publication?: Publication; publicationVersion?: number; receivedAt: string; resolution?: string }
 type Event = { id: string; at: string; action: string; target: string; desk?: Desk }
-export type ReceiptCheck = { id: string; title: string; revision: number; result: '相符' | '有出入'; note: string; checkedAt: string }
+export type ReceiptCheck = { id: string; title: string; revision: number; result: '相符' | '有出入'; note: string; checkedAt: string; publicationVersion?: number }
 type Ledger = { version: 1; materials: Material[]; handovers: Handover[]; events: Event[]; checks: ReceiptCheck[] }
 
 const storageKey = 'inject-filter-desk:handover:v1'
@@ -66,18 +69,46 @@ export function listSourceRecords() {
   })
 }
 
-function makeRevision(number: number, body: string, source?: Source): Revision {
+function makeRevision(number: number, body: string, source?: Source, publication?: Publication): Revision {
   const text = body.trim()
   if (!text || text.length > 60000) throw new Error('正文须为 1 至 60000 字符')
-  return { number, body: text, createdAt: now(), state: '草稿', source }
+  return { number, body: text, createdAt: now(), state: '草稿', source, publication }
+}
+
+/**
+ * 简报正文只能取这一轮实际已经发出的发布版。
+ * 已发布正文可以反复登记（同一次发布可能被几个编辑席各自送交），
+ * 但只出现在草稿、冲突或中断保存里的正文不允许冒充发布内容。
+ */
+export function resolveBulletinPublication(body: string): Publication | undefined {
+  const state = peekBulletinState()
+  if (!state) return undefined
+  const published = matchPublishedBody(state, body)
+  if (published) return { version: published.version, publishedAt: published.publishedAt, body: published.body }
+  if (matchUnpublishedBody(state, body)) {
+    throw new Error('这段正文还没有发布成功，不能用未发布的稿子送交；请换成已发布版本的正文。')
+  }
+  return undefined
+}
+
+export function bulletinSnapshotForHandover() {
+  const state = peekBulletinState()
+  if (!state) return { published: undefined, publications: [], attempts: [], drafts: [] }
+  return {
+    published: state.published,
+    publications: state.history.slice().reverse(),
+    attempts: state.attempts.slice(-20).reverse(),
+    drafts: state.drafts.slice(),
+  }
 }
 
 export function registerMaterial(title: string, kind: MaterialKind, body: string, source?: Source) {
   const label = title.trim()
   if (!label || label.length > 80) throw new Error('标题须为 1 至 80 字符')
   if (!materialKinds.includes(kind)) throw new Error('材料类别无效')
+  const publication = kind === '简报正文' ? resolveBulletinPublication(body) : undefined
   return update(ledger => {
-    const item = { id: id(), title: label, kind, revisions: [makeRevision(1, body, source)] }
+    const item = { id: id(), title: label, kind, revisions: [makeRevision(1, body, source, publication)] }
     ledger.materials.push(item)
     append(ledger, '登记材料', item.id)
     return item.id
@@ -85,10 +116,13 @@ export function registerMaterial(title: string, kind: MaterialKind, body: string
 }
 
 export function reviseMaterial(key: string, body: string, source?: Source) {
+  // 先校验再进更新，避免在写入回调里抛出时留下半截台账。
+  const existing = materialAt(readLedger(), key)
+  const publication = existing.kind === '简报正文' ? resolveBulletinPublication(body) : undefined
   return update(ledger => {
     const item = materialAt(ledger, key)
     const number = item.revisions[item.revisions.length - 1].number + 1
-    item.revisions.push(makeRevision(number, body, source))
+    item.revisions.push(makeRevision(number, body, source, publication))
     append(ledger, '登记修订', item.id)
   })
 }
@@ -124,7 +158,8 @@ export function receiveHandover(key: string) {
     const revision = revisionAt(material, handover.revision)
     if (revision.state !== '已核发') throw new Error('材料已失去领取资格')
     handover.receipt = { materialTitle: material.title, body: revision.body, revision: revision.number,
-      kind: material.kind, source: revision.source, receivedAt: now() }
+      kind: material.kind, source: revision.source, publication: revision.publication,
+      publicationVersion: revision.publication?.version, receivedAt: now() }
     handover.state = '已领取'
     append(ledger, '领取材料', key, handover.desk)
   })
@@ -145,6 +180,7 @@ export function resolveHandover(key: string, next: '已办结' | '已退回', ex
 export function publicCatalog(ledger: Ledger) {
   return ledger.materials.flatMap(material => material.revisions.filter(r => r.state === '已核发').map(revision => ({
     title: material.title, kind: material.kind, version: revision.number, body: revision.body,
+    publicationVersion: revision.publication?.version, publishedAt: revision.publication?.publishedAt,
   })))
 }
 
@@ -154,11 +190,11 @@ export function internalReceipt(ledger: Ledger, key: string) {
   return { version: 1, ...handover }
 }
 
-export function recordReceiptCheck(title: string, revision: number, result: ReceiptCheck['result'], note: string) {
+export function recordReceiptCheck(title: string, revision: number, result: ReceiptCheck['result'], note: string, publicationVersion?: number) {
   const explanation = note.trim()
   if (!explanation || explanation.length > 300) throw new Error('核对说明须为 1 至 300 字符')
   return update(ledger => {
-    const item = { id: id(), title, revision, result, note: explanation, checkedAt: now() }
+    const item = { id: id(), title, revision, result, note: explanation, checkedAt: now(), publicationVersion }
     ledger.checks.push(item)
     append(ledger, `回执核对${result}`, item.id)
     return item.id

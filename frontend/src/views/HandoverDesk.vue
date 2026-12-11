@@ -38,6 +38,9 @@ async function exportReceipt() {
       <template v-if="active.receipt">
         <h4>第 {{ active.receipt.revision }} 版实收正文</h4>
         <p class="handover-body">{{ active.receipt.body }}</p>
+        <p v-if="active.receipt.publication" class="page-desc" data-testid="receipt-publication">
+          所用发布版：发布区第 {{ active.receipt.publication.version }} 版 · {{ new Date(active.receipt.publication.publishedAt).toLocaleString() }}
+        </p>
         <p v-if="active.receipt.source">来源 {{ active.receipt.source.title }} · {{ active.receipt.source.state }}</p>
         <p v-if="active.receipt.resolution">办理说明 {{ active.receipt.resolution }}</p>
         <button class="btn" @click="exportReceipt">下载内部回执</button>

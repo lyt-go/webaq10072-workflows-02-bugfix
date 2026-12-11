@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { changeRelease, dispatchMaterial, listSourceRecords, materialKinds, receivingDesks, registerMaterial, reviseMaterial, type Desk, type MaterialKind } from '@/handover/ledger'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { bulletinSnapshotForHandover, changeRelease, dispatchMaterial, listSourceRecords, materialKinds, receivingDesks, registerMaterial, reviseMaterial, type Desk, type MaterialKind } from '@/handover/ledger'
 import { useLedger } from '@/handover/useLedger'
 
 const { ledger, notice, error, run } = useLedger()
@@ -14,6 +14,22 @@ const keyword = ref('')
 const records = ref<ReturnType<typeof listSourceRecords>>([])
 const materials = computed(() => ledger.value.materials.filter(r => r.title.includes(keyword.value.trim())))
 const current = computed(() => ledger.value.materials.find(r => r.id === selected.value))
+// 发布区记录不在 Vue 台账里：切换回本页、存储变化时重新取一次快照。
+const bulletin = ref(bulletinSnapshotForHandover())
+function refreshBulletin() { bulletin.value = bulletinSnapshotForHandover() }
+function onStorage(event: StorageEvent) {
+  if (event.key === null || event.key.startsWith('field-bulletin')) refreshBulletin()
+}
+onMounted(() => { window.addEventListener('focus', refreshBulletin); window.addEventListener('storage', onStorage) })
+onUnmounted(() => { window.removeEventListener('focus', refreshBulletin); window.removeEventListener('storage', onStorage) })
+const publications = computed(() => bulletin.value.publications)
+
+/** 把某个已发布版本的正文带进表单；不会把未发布的稿子当作可核发正文。 */
+function usePublication(version: number) {
+  const item = publications.value.find(r => r.version === version)
+  if (!item) return
+  body.value = item.body
+}
 
 function loadRecords() {
   run(() => { records.value = listSourceRecords() }, '已读取现有工作台记录')
@@ -34,6 +50,7 @@ function edit(key: string) {
   body.value = ''
   source.value = ''
 }
+
 </script>
 
 <template>
@@ -58,6 +75,20 @@ function edit(key: string) {
         <label>材料类别 <select v-model="kind"><option v-for="name in materialKinds" :key="name">{{ name }}</option></select></label>
       </template>
       <label>材料正文 <textarea v-model="body" required rows="5" maxlength="60000" /></label>
+      <details v-if="kind === '简报正文'" open>
+        <summary>从发布区取已发布正文</summary>
+        <p v-if="!publications.length" class="page-desc">发布区还没有可用的发布版，请先在编辑台保存一版。</p>
+        <div v-else class="handover-list">
+          <div v-for="item in publications" :key="item.version" class="handover-card">
+            <button class="btn" type="button" :data-testid="`use-publication-${item.version}`" @click="usePublication(item.version)">
+              带入发布区第 {{ item.version }} 版
+            </button>
+            <span class="page-desc"> {{ new Date(item.publishedAt).toLocaleString() }}</span>
+            <p class="handover-body">{{ item.body }}</p>
+          </div>
+        </div>
+        <p class="page-desc">未发布成功的保存稿不会出现在这里；核发入口只接受确实已经发布的正文。</p>
+      </details>
       <details @toggle="($event.target as HTMLDetailsElement).open && loadRecords()">
         <summary>关联工作台原记录</summary>
         <label>来源记录 <select v-model="source"><option value="">无关联</option><option v-for="record in records" :key="`${record.module}:${record.row}`" :value="`${record.module}:${record.row}`">{{ record.title }} · {{ record.state }}</option></select></label>
@@ -70,6 +101,7 @@ function edit(key: string) {
       <article v-for="revision in current.revisions" :key="revision.number" class="handover-card">
         <h4>第 {{ revision.number }} 版 · {{ revision.state }}</h4>
         <p class="handover-body">{{ revision.body }}</p>
+        <p v-if="revision.publication" class="page-desc">发布区第 {{ revision.publication.version }} 版 · {{ new Date(revision.publication.publishedAt).toLocaleString() }}</p>
         <p v-if="revision.source">来源 {{ revision.source.title }} · {{ revision.source.state }}</p>
         <button v-if="revision.state === '草稿'" class="btn" @click="run(() => changeRelease(current!.id, revision.number, '已核发'), '版本已核发')">核发材料</button>
         <template v-if="revision.state === '已核发'">

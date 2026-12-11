@@ -32,7 +32,7 @@ async function openFile(event: Event) {
 function complete(result: ReceiptCheck['result']) {
   const document = receipt.value
   if (!document) return
-  if (run(() => recordReceiptCheck(document.materialTitle, document.revision, result, note.value), '核对结果已保存')) note.value = ''
+  if (run(() => recordReceiptCheck(document.materialTitle, document.revision, result, note.value, document.publicationVersion), '核对结果已保存')) note.value = ''
 }
 </script>
 
@@ -42,6 +42,7 @@ function complete(result: ReceiptCheck['result']) {
     <label>打开内部回执 <input type="file" accept="application/json,.json" @change="openFile" /></label>
     <section v-if="receipt" class="handover-card" aria-label="回执正文">
       <h3>{{ receipt.materialTitle }} · 第 {{ receipt.revision }} 版</h3>
+      <p v-if="receipt.publicationVersion" class="page-desc" data-testid="review-publication">所用发布版：发布区第 {{ receipt.publicationVersion }} 版</p>
       <p class="handover-body">{{ receipt.body }}</p>
       <time :datetime="receipt.receivedAt">{{ new Date(receipt.receivedAt).toLocaleString() }}</time>
       <label v-if="catalog.length">选择参照材料 <select v-model.number="selection"><option v-for="(item, index) in catalog" :key="index" :value="index">{{ item.title }} · 第 {{ item.version }} 版</option></select></label>
